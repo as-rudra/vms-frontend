@@ -6,46 +6,77 @@ import '../theme/app_theme.dart';
 import '../widgets/status_badge.dart';
 import '../widgets/summary_stat_card.dart';
 
-/// Displays the fleet overview, search/filter controls, and vehicle directory.
+/// Displays the fleet overview, search/filter controls, pagination, and live
+/// vehicle directory backed by the Spring Boot REST API.
 class VehicleListScreen extends StatefulWidget {
   const VehicleListScreen({
     super.key,
     required this.vehicles,
+    required this.totalElements,
+    required this.currentPage,
+    required this.totalPages,
+    required this.pageSize,
+    required this.isLoading,
+    required this.isRefreshing,
+    required this.errorMessage,
+    required this.deletingVehicleIds,
+    required this.onRefresh,
+    required this.onPageChanged,
     required this.onAddVehicle,
     required this.onEditVehicle,
     required this.onDeleteVehicle,
   });
 
   final List<Vehicle> vehicles;
+  final int totalElements;
+  final int currentPage;
+  final int totalPages;
+  final int pageSize;
+  final bool isLoading;
+  final bool isRefreshing;
+  final String? errorMessage;
+  final Set<int> deletingVehicleIds;
+  final Future<void> Function() onRefresh;
+  final ValueChanged<int> onPageChanged;
   final VoidCallback onAddVehicle;
   final ValueChanged<Vehicle> onEditVehicle;
-  final ValueChanged<Vehicle> onDeleteVehicle;
+  final Future<void> Function(Vehicle vehicle) onDeleteVehicle;
 
   @override
   State<VehicleListScreen> createState() => _VehicleListScreenState();
 }
 
 class _VehicleListScreenState extends State<VehicleListScreen> {
+  final TextEditingController _searchController = TextEditingController();
   String _searchQuery = '';
-  VehicleStatus? _selectedStatus;
+  VehicleStatusCategory? _selectedCategory;
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    super.dispose();
+  }
 
   List<Vehicle> get _filteredVehicles {
     final query = _searchQuery.trim().toLowerCase();
     return widget.vehicles.where((vehicle) {
       final matchesStatus =
-          _selectedStatus == null || vehicle.status == _selectedStatus;
+          _selectedCategory == null ||
+          vehicle.statusCategory == _selectedCategory;
       if (!matchesStatus) return false;
       if (query.isEmpty) return true;
 
-      return vehicle.plateNumber.toLowerCase().contains(query) ||
-          vehicle.make.toLowerCase().contains(query) ||
+      return vehicle.vehicleNumber.toLowerCase().contains(query) ||
+          vehicle.company.toLowerCase().contains(query) ||
+          vehicle.brand.toLowerCase().contains(query) ||
           vehicle.model.toLowerCase().contains(query) ||
-          vehicle.assignedDriver.toLowerCase().contains(query);
+          vehicle.type.toLowerCase().contains(query) ||
+          vehicle.status.toLowerCase().contains(query);
     }).toList();
   }
 
-  int _countByStatus(VehicleStatus status) {
-    return widget.vehicles.where((v) => v.status == status).length;
+  int _countByCategory(VehicleStatusCategory category) {
+    return widget.vehicles.where((v) => v.statusCategory == category).length;
   }
 
   Future<void> _confirmDelete(BuildContext context, Vehicle vehicle) async {
@@ -54,8 +85,8 @@ class _VehicleListScreenState extends State<VehicleListScreen> {
       builder: (dialogContext) => AlertDialog(
         title: const Text('Delete Vehicle'),
         content: Text(
-          'Are you sure you want to delete ${vehicle.plateNumber} '
-          '(${vehicle.displayName}) from the mock fleet list?',
+          'Are you sure you want to delete ${vehicle.vehicleNumber} '
+          '(${vehicle.displayName})? This action cannot be undone.',
         ),
         actions: [
           OutlinedButton(
@@ -76,13 +107,39 @@ class _VehicleListScreenState extends State<VehicleListScreen> {
     );
 
     if (confirmed ?? false) {
-      widget.onDeleteVehicle(vehicle);
+      await widget.onDeleteVehicle(vehicle);
     }
+  }
+
+  void _resetFilters() {
+    _searchController.clear();
+    setState(() {
+      _searchQuery = '';
+      _selectedCategory = null;
+    });
+  }
+
+  String _formatTimestamp(DateTime? timestamp) {
+    if (timestamp == null) return '—';
+    final local = timestamp.toLocal();
+    final year = local.year.toString().padLeft(4, '0');
+    final month = local.month.toString().padLeft(2, '0');
+    final day = local.day.toString().padLeft(2, '0');
+    final hour = local.hour.toString().padLeft(2, '0');
+    final minute = local.minute.toString().padLeft(2, '0');
+    return '$year-$month-$day $hour:$minute';
   }
 
   @override
   Widget build(BuildContext context) {
     final filtered = _filteredVehicles;
+    final showInitialLoader = widget.isLoading && widget.vehicles.isEmpty;
+    final showBlockingError =
+        widget.errorMessage != null && widget.vehicles.isEmpty && !widget.isLoading;
+    final showInlineError =
+        widget.errorMessage != null && widget.vehicles.isNotEmpty;
+    final showProgressBar =
+        widget.isRefreshing || (widget.isLoading && widget.vehicles.isNotEmpty);
 
     return SingleChildScrollView(
       padding: const EdgeInsets.all(AppSpacing.xl),
@@ -92,12 +149,28 @@ class _VehicleListScreenState extends State<VehicleListScreen> {
           _buildSummaryRow(),
           const SizedBox(height: AppSpacing.xl),
           _buildFilterToolbar(context),
+          if (showInlineError) ...[
+            const SizedBox(height: AppSpacing.lg),
+            _buildInlineErrorBanner(context, widget.errorMessage!),
+          ],
           const SizedBox(height: AppSpacing.lg),
           Card(
             clipBehavior: Clip.antiAlias,
-            child: filtered.isEmpty
-                ? _buildEmptyState(context)
-                : LayoutBuilder(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (showProgressBar)
+                  const LinearProgressIndicator(minHeight: 3),
+                if (showInitialLoader)
+                  _buildLoadingState(context)
+                else if (showBlockingError)
+                  _buildErrorState(context, widget.errorMessage!)
+                else if (widget.vehicles.isEmpty)
+                  _buildEmptyFleetState(context)
+                else if (filtered.isEmpty)
+                  _buildEmptyFilterState(context)
+                else ...[
+                  LayoutBuilder(
                     builder: (context, constraints) {
                       if (constraints.maxWidth >= 820) {
                         return _buildDesktopTable(
@@ -109,6 +182,13 @@ class _VehicleListScreenState extends State<VehicleListScreen> {
                       return _buildCompactCardList(context, filtered);
                     },
                   ),
+                  if (widget.totalElements > 0) ...[
+                    const Divider(height: 1),
+                    _buildPaginationFooter(context),
+                  ],
+                ],
+              ],
+            ),
           ),
         ],
       ),
@@ -116,6 +196,19 @@ class _VehicleListScreenState extends State<VehicleListScreen> {
   }
 
   Widget _buildSummaryRow() {
+    final totalDisplay = widget.isLoading && widget.vehicles.isEmpty
+        ? '—'
+        : '${widget.totalElements}';
+    final activeDisplay = widget.isLoading && widget.vehicles.isEmpty
+        ? '—'
+        : '${_countByCategory(VehicleStatusCategory.active)}';
+    final maintenanceDisplay = widget.isLoading && widget.vehicles.isEmpty
+        ? '—'
+        : '${_countByCategory(VehicleStatusCategory.maintenance)}';
+    final inactiveDisplay = widget.isLoading && widget.vehicles.isEmpty
+        ? '—'
+        : '${_countByCategory(VehicleStatusCategory.inactive)}';
+
     return LayoutBuilder(
       builder: (context, constraints) {
         final columns = constraints.maxWidth >= 1000
@@ -135,7 +228,7 @@ class _VehicleListScreenState extends State<VehicleListScreen> {
               width: itemWidth,
               child: SummaryStatCard(
                 label: 'Total Vehicles',
-                value: '${widget.vehicles.length}',
+                value: totalDisplay,
                 icon: Icons.directions_car_outlined,
                 accentColor: AppColors.statTotalAccent,
                 backgroundColor: AppColors.statTotalBg,
@@ -146,7 +239,7 @@ class _VehicleListScreenState extends State<VehicleListScreen> {
               width: itemWidth,
               child: SummaryStatCard(
                 label: 'Active Fleet',
-                value: '${_countByStatus(VehicleStatus.active)}',
+                value: activeDisplay,
                 icon: Icons.check_circle_outline,
                 accentColor: AppColors.statActiveAccent,
                 backgroundColor: AppColors.statActiveBg,
@@ -157,7 +250,7 @@ class _VehicleListScreenState extends State<VehicleListScreen> {
               width: itemWidth,
               child: SummaryStatCard(
                 label: 'In Maintenance',
-                value: '${_countByStatus(VehicleStatus.maintenance)}',
+                value: maintenanceDisplay,
                 icon: Icons.build_circle_outlined,
                 accentColor: AppColors.statMaintenanceAccent,
                 backgroundColor: AppColors.statMaintenanceBg,
@@ -168,7 +261,7 @@ class _VehicleListScreenState extends State<VehicleListScreen> {
               width: itemWidth,
               child: SummaryStatCard(
                 label: 'Inactive / Standby',
-                value: '${_countByStatus(VehicleStatus.inactive)}',
+                value: inactiveDisplay,
                 icon: Icons.pause_circle_outline,
                 accentColor: AppColors.statInactiveAccent,
                 backgroundColor: AppColors.statInactiveBg,
@@ -182,6 +275,12 @@ class _VehicleListScreenState extends State<VehicleListScreen> {
   }
 
   Widget _buildFilterToolbar(BuildContext context) {
+    final filterCategories = const [
+      VehicleStatusCategory.active,
+      VehicleStatusCategory.maintenance,
+      VehicleStatusCategory.inactive,
+    ];
+
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(AppSpacing.lg),
@@ -194,10 +293,21 @@ class _VehicleListScreenState extends State<VehicleListScreen> {
             ConstrainedBox(
               constraints: const BoxConstraints(minWidth: 260, maxWidth: 380),
               child: TextField(
+                controller: _searchController,
                 onChanged: (value) => setState(() => _searchQuery = value),
-                decoration: const InputDecoration(
-                  hintText: 'Search by plate, make, model, or driver...',
-                  prefixIcon: Icon(Icons.search, size: 20),
+                decoration: InputDecoration(
+                  hintText: 'Search by number, company, brand, model, or type...',
+                  prefixIcon: const Icon(Icons.search, size: 20),
+                  suffixIcon: _searchQuery.isEmpty
+                      ? null
+                      : IconButton(
+                          tooltip: 'Clear search',
+                          onPressed: () {
+                            _searchController.clear();
+                            setState(() => _searchQuery = '');
+                          },
+                          icon: const Icon(Icons.close, size: 18),
+                        ),
                 ),
               ),
             ),
@@ -208,21 +318,28 @@ class _VehicleListScreenState extends State<VehicleListScreen> {
               children: [
                 FilterChip(
                   label: const Text('All Statuses'),
-                  selected: _selectedStatus == null,
-                  onSelected: (_) => setState(() => _selectedStatus = null),
+                  selected: _selectedCategory == null,
+                  onSelected: (_) => setState(() => _selectedCategory = null),
                 ),
-                ...VehicleStatus.values.map((status) {
+                ...filterCategories.map((category) {
                   return FilterChip(
-                    label: Text(status.label),
-                    selected: _selectedStatus == status,
+                    label: Text(category.defaultLabel),
+                    selected: _selectedCategory == category,
                     onSelected: (selected) {
                       setState(() {
-                        _selectedStatus = selected ? status : null;
+                        _selectedCategory = selected ? category : null;
                       });
                     },
                   );
                 }),
                 const SizedBox(width: AppSpacing.sm),
+                OutlinedButton.icon(
+                  onPressed: (widget.isLoading || widget.isRefreshing)
+                      ? null
+                      : () => widget.onRefresh(),
+                  icon: const Icon(Icons.refresh, size: 18),
+                  label: const Text('Refresh'),
+                ),
                 FilledButton.icon(
                   onPressed: widget.onAddVehicle,
                   icon: const Icon(Icons.add, size: 18),
@@ -236,7 +353,48 @@ class _VehicleListScreenState extends State<VehicleListScreen> {
     );
   }
 
-  Widget _buildPlateTag(String plateNumber) {
+  Widget _buildInlineErrorBanner(BuildContext context, String message) {
+    final textTheme = Theme.of(context).textTheme;
+
+    return Container(
+      padding: const EdgeInsets.symmetric(
+        horizontal: AppSpacing.lg,
+        vertical: AppSpacing.md,
+      ),
+      decoration: BoxDecoration(
+        color: AppColors.dangerSoft,
+        borderRadius: BorderRadius.circular(AppRadius.lg),
+        border: Border.all(color: AppColors.dangerBorder),
+      ),
+      child: Row(
+        children: [
+          const Icon(
+            Icons.error_outline,
+            color: AppColors.danger,
+            size: 20,
+          ),
+          const SizedBox(width: AppSpacing.md),
+          Expanded(
+            child: Text(
+              message,
+              style: textTheme.bodyMedium?.copyWith(
+                color: AppColors.danger,
+                fontWeight: FontWeight.w500,
+              ),
+            ),
+          ),
+          const SizedBox(width: AppSpacing.md),
+          OutlinedButton.icon(
+            onPressed: widget.isRefreshing ? null : () => widget.onRefresh(),
+            icon: const Icon(Icons.refresh, size: 16),
+            label: const Text('Retry'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildPlateTag(String vehicleNumber) {
     return Container(
       padding: const EdgeInsets.symmetric(
         horizontal: AppSpacing.sm,
@@ -248,7 +406,7 @@ class _VehicleListScreenState extends State<VehicleListScreen> {
         border: Border.all(color: AppColors.borderStrong),
       ),
       child: Text(
-        plateNumber,
+        vehicleNumber,
         style: const TextStyle(
           fontSize: 13,
           fontWeight: FontWeight.w700,
@@ -260,6 +418,8 @@ class _VehicleListScreenState extends State<VehicleListScreen> {
   }
 
   Widget _buildRowActions(BuildContext context, Vehicle vehicle) {
+    final isDeleting = widget.deletingVehicleIds.contains(vehicle.id);
+
     final compactButtonStyle = OutlinedButton.styleFrom(
       minimumSize: const Size(0, 36),
       padding: const EdgeInsets.symmetric(
@@ -296,7 +456,7 @@ class _VehicleListScreenState extends State<VehicleListScreen> {
       children: [
         OutlinedButton.icon(
           style: compactButtonStyle,
-          onPressed: () => widget.onEditVehicle(vehicle),
+          onPressed: isDeleting ? null : () => widget.onEditVehicle(vehicle),
           icon: const Icon(
             Icons.edit_outlined,
             size: 16,
@@ -307,13 +467,22 @@ class _VehicleListScreenState extends State<VehicleListScreen> {
         const SizedBox(width: AppSpacing.sm),
         OutlinedButton.icon(
           style: deleteButtonStyle,
-          onPressed: () => _confirmDelete(context, vehicle),
-          icon: const Icon(
-            Icons.delete_outline,
-            size: 16,
-            color: AppColors.danger,
-          ),
-          label: const Text('Delete'),
+          onPressed: isDeleting ? null : () => _confirmDelete(context, vehicle),
+          icon: isDeleting
+              ? const SizedBox(
+                  width: 14,
+                  height: 14,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2,
+                    color: AppColors.danger,
+                  ),
+                )
+              : const Icon(
+                  Icons.delete_outline,
+                  size: 16,
+                  color: AppColors.danger,
+                ),
+          label: Text(isDeleting ? 'Deleting...' : 'Delete'),
         ),
       ],
     );
@@ -326,21 +495,20 @@ class _VehicleListScreenState extends State<VehicleListScreen> {
   ) {
     final textTheme = Theme.of(context).textTheme;
 
-    const horizontalMargin = AppSpacing.xl; // 24px left & right
-    const columnSpacing = AppSpacing.lg; // 16px between 7 columns (6 gaps)
-    const minTableWidth = 968.0;
+    const horizontalMargin = AppSpacing.xl;
+    const columnSpacing = AppSpacing.lg;
+    const minTableWidth = 1096.0;
 
     final tableWidth = math.max(availableWidth, minTableWidth);
     final extraWidth = math.max(0.0, tableWidth - minTableWidth);
 
-    // Base column widths + proportional share of extra full-screen width.
-    final plateWidth = 96.0 + (extraWidth * 0.12);
-    final vehicleWidth = 148.0 + (extraWidth * 0.22);
-    final typeWidth = 104.0 + (extraWidth * 0.14);
-    final driverWidth = 112.0 + (extraWidth * 0.18);
-    final mileageWidth = 84.0 + (extraWidth * 0.10);
-    final statusWidth = 124.0 + (extraWidth * 0.12);
-    final actionsWidth = 156.0 + (extraWidth * 0.12);
+    final numberWidth = 104.0 + (extraWidth * 0.14);
+    final vehicleWidth = 144.0 + (extraWidth * 0.22);
+    final companyWidth = 128.0 + (extraWidth * 0.20);
+    final typeWidth = 96.0 + (extraWidth * 0.12);
+    final statusWidth = 128.0 + (extraWidth * 0.14);
+    final updatedWidth = 112.0 + (extraWidth * 0.10);
+    final actionsWidth = 240.0 + (extraWidth * 0.08);
 
     return SingleChildScrollView(
       scrollDirection: Axis.horizontal,
@@ -354,8 +522,8 @@ class _VehicleListScreenState extends State<VehicleListScreen> {
           columns: [
             DataColumn(
               label: SizedBox(
-                width: plateWidth,
-                child: const Text('Plate Number'),
+                width: numberWidth,
+                child: const Text('Vehicle Number'),
               ),
             ),
             DataColumn(
@@ -366,26 +534,26 @@ class _VehicleListScreenState extends State<VehicleListScreen> {
             ),
             DataColumn(
               label: SizedBox(
+                width: companyWidth,
+                child: const Text('Company'),
+              ),
+            ),
+            DataColumn(
+              label: SizedBox(
                 width: typeWidth,
                 child: const Text('Type'),
               ),
             ),
             DataColumn(
               label: SizedBox(
-                width: driverWidth,
-                child: const Text('Assigned Driver'),
-              ),
-            ),
-            DataColumn(
-              label: SizedBox(
-                width: mileageWidth,
-                child: const Text('Mileage (km)'),
-              ),
-            ),
-            DataColumn(
-              label: SizedBox(
                 width: statusWidth,
                 child: const Text('Status'),
+              ),
+            ),
+            DataColumn(
+              label: SizedBox(
+                width: updatedWidth,
+                child: const Text('Updated'),
               ),
             ),
             DataColumn(
@@ -403,10 +571,10 @@ class _VehicleListScreenState extends State<VehicleListScreen> {
               cells: [
                 DataCell(
                   SizedBox(
-                    width: plateWidth,
+                    width: numberWidth,
                     child: Align(
                       alignment: Alignment.centerLeft,
-                      child: _buildPlateTag(vehicle.plateNumber),
+                      child: _buildPlateTag(vehicle.vehicleNumber),
                     ),
                   ),
                 ),
@@ -418,17 +586,26 @@ class _VehicleListScreenState extends State<VehicleListScreen> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          '${vehicle.make} ${vehicle.model}',
+                          vehicle.displayName,
                           style: textTheme.titleSmall,
                           overflow: TextOverflow.ellipsis,
                         ),
                         const SizedBox(height: 2),
                         Text(
-                          'Year ${vehicle.year} • ID ${vehicle.id}',
+                          'ID #${vehicle.id}',
                           style: textTheme.bodySmall,
                           overflow: TextOverflow.ellipsis,
                         ),
                       ],
+                    ),
+                  ),
+                ),
+                DataCell(
+                  SizedBox(
+                    width: companyWidth,
+                    child: Text(
+                      vehicle.company,
+                      overflow: TextOverflow.ellipsis,
                     ),
                   ),
                 ),
@@ -439,14 +616,14 @@ class _VehicleListScreenState extends State<VehicleListScreen> {
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         Icon(
-                          vehicle.type.icon,
+                          vehicle.typeIcon,
                           size: 18,
                           color: AppColors.textSecondary,
                         ),
                         const SizedBox(width: AppSpacing.sm),
                         Flexible(
                           child: Text(
-                            vehicle.type.label,
+                            vehicle.type,
                             overflow: TextOverflow.ellipsis,
                           ),
                         ),
@@ -456,25 +633,20 @@ class _VehicleListScreenState extends State<VehicleListScreen> {
                 ),
                 DataCell(
                   SizedBox(
-                    width: driverWidth,
-                    child: Text(
-                      vehicle.assignedDriver,
-                      overflow: TextOverflow.ellipsis,
+                    width: statusWidth,
+                    child: Align(
+                      alignment: Alignment.centerLeft,
+                      child: StatusBadge(status: vehicle.status),
                     ),
                   ),
                 ),
                 DataCell(
                   SizedBox(
-                    width: mileageWidth,
-                    child: Text('${vehicle.mileageKm} km'),
-                  ),
-                ),
-                DataCell(
-                  SizedBox(
-                    width: statusWidth,
-                    child: Align(
-                      alignment: Alignment.centerLeft,
-                      child: StatusBadge(status: vehicle.status),
+                    width: updatedWidth,
+                    child: Text(
+                      _formatTimestamp(vehicle.updatedAt ?? vehicle.createdAt),
+                      style: textTheme.bodySmall,
+                      overflow: TextOverflow.ellipsis,
                     ),
                   ),
                 ),
@@ -507,36 +679,45 @@ class _VehicleListScreenState extends State<VehicleListScreen> {
         final vehicle = vehicles[index];
         return Padding(
           padding: const EdgeInsets.all(AppSpacing.lg),
-          child: Row(
+          child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Wrap(
-                      spacing: AppSpacing.sm,
-                      runSpacing: AppSpacing.xs,
-                      crossAxisAlignment: WrapCrossAlignment.center,
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        _buildPlateTag(vehicle.plateNumber),
-                        StatusBadge(status: vehicle.status),
+                        Wrap(
+                          spacing: AppSpacing.sm,
+                          runSpacing: AppSpacing.xs,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            _buildPlateTag(vehicle.vehicleNumber),
+                            StatusBadge(status: vehicle.status),
+                          ],
+                        ),
+                        const SizedBox(height: AppSpacing.sm),
+                        Text(
+                          vehicle.displayName,
+                          style: textTheme.titleSmall,
+                        ),
+                        const SizedBox(height: AppSpacing.xs),
+                        Text(
+                          '${vehicle.company} • ${vehicle.type} • ID #${vehicle.id}',
+                          style: textTheme.bodySmall,
+                        ),
                       ],
                     ),
-                    const SizedBox(height: AppSpacing.sm),
-                    Text(
-                      vehicle.displayName,
-                      style: textTheme.titleSmall,
-                    ),
-                    const SizedBox(height: AppSpacing.xs),
-                    Text(
-                      '${vehicle.type.label} • Driver: ${vehicle.assignedDriver} • ${vehicle.mileageKm} km',
-                      style: textTheme.bodySmall,
-                    ),
-                  ],
-                ),
+                  ),
+                ],
               ),
-              _buildRowActions(context, vehicle),
+              const SizedBox(height: AppSpacing.md),
+              Align(
+                alignment: Alignment.centerRight,
+                child: _buildRowActions(context, vehicle),
+              ),
             ],
           ),
         );
@@ -544,7 +725,178 @@ class _VehicleListScreenState extends State<VehicleListScreen> {
     );
   }
 
-  Widget _buildEmptyState(BuildContext context) {
+  Widget _buildPaginationFooter(BuildContext context) {
+    final textTheme = Theme.of(context).textTheme;
+    final start = (widget.currentPage * widget.pageSize) + 1;
+    final end = math.min(
+      start + widget.vehicles.length - 1,
+      widget.totalElements,
+    );
+    final totalPages = math.max(widget.totalPages, 1);
+    final hasPrev = widget.currentPage > 0 && !widget.isLoading;
+    final hasNext =
+        (widget.currentPage + 1) < widget.totalPages && !widget.isLoading;
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(
+        horizontal: AppSpacing.xl,
+        vertical: AppSpacing.md,
+      ),
+      child: Wrap(
+        spacing: AppSpacing.lg,
+        runSpacing: AppSpacing.sm,
+        alignment: WrapAlignment.spaceBetween,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          Text(
+            'Showing $start–$end of ${widget.totalElements} vehicles',
+            style: textTheme.bodySmall,
+          ),
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                'Page ${widget.currentPage + 1} of $totalPages',
+                style: textTheme.labelMedium,
+              ),
+              const SizedBox(width: AppSpacing.md),
+              OutlinedButton.icon(
+                onPressed: hasPrev
+                    ? () => widget.onPageChanged(widget.currentPage - 1)
+                    : null,
+                icon: const Icon(Icons.chevron_left, size: 18),
+                label: const Text('Previous'),
+              ),
+              const SizedBox(width: AppSpacing.sm),
+              OutlinedButton.icon(
+                onPressed: hasNext
+                    ? () => widget.onPageChanged(widget.currentPage + 1)
+                    : null,
+                icon: const Icon(Icons.chevron_right, size: 18),
+                label: const Text('Next'),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildLoadingState(BuildContext context) {
+    final textTheme = Theme.of(context).textTheme;
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(
+        vertical: 64,
+        horizontal: AppSpacing.xl,
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const CircularProgressIndicator(),
+          const SizedBox(height: AppSpacing.lg),
+          Text(
+            'Loading vehicles...',
+            style: textTheme.titleMedium,
+          ),
+          const SizedBox(height: AppSpacing.xs),
+          Text(
+            'Fetching the latest fleet records from the VMS API.',
+            style: textTheme.bodyMedium,
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildErrorState(BuildContext context, String message) {
+    final textTheme = Theme.of(context).textTheme;
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(
+        vertical: 56,
+        horizontal: AppSpacing.xl,
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            width: 56,
+            height: 56,
+            decoration: BoxDecoration(
+              color: AppColors.dangerSoft,
+              borderRadius: BorderRadius.circular(AppRadius.lg),
+              border: Border.all(color: AppColors.dangerBorder),
+            ),
+            child: const Icon(
+              Icons.cloud_off_outlined,
+              size: 28,
+              color: AppColors.danger,
+            ),
+          ),
+          const SizedBox(height: AppSpacing.lg),
+          Text(
+            'Unable to load vehicles',
+            style: textTheme.titleMedium,
+          ),
+          const SizedBox(height: AppSpacing.xs),
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 480),
+            child: Text(
+              message,
+              textAlign: TextAlign.center,
+              style: textTheme.bodyMedium,
+            ),
+          ),
+          const SizedBox(height: AppSpacing.xl),
+          FilledButton.icon(
+            onPressed: () => widget.onRefresh(),
+            icon: const Icon(Icons.refresh, size: 18),
+            label: const Text('Retry Connection'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildEmptyFleetState(BuildContext context) {
+    final textTheme = Theme.of(context).textTheme;
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(
+        vertical: 56,
+        horizontal: AppSpacing.xl,
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const Icon(
+            Icons.directions_car_outlined,
+            size: 48,
+            color: AppColors.textMuted,
+          ),
+          const SizedBox(height: AppSpacing.md),
+          Text(
+            'No vehicles registered yet',
+            style: textTheme.titleMedium,
+          ),
+          const SizedBox(height: AppSpacing.xs),
+          Text(
+            'Register your first vehicle to begin managing your fleet.',
+            style: textTheme.bodyMedium,
+          ),
+          const SizedBox(height: AppSpacing.xl),
+          FilledButton.icon(
+            onPressed: widget.onAddVehicle,
+            icon: const Icon(Icons.add, size: 18),
+            label: const Text('Register Vehicle'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildEmptyFilterState(BuildContext context) {
     final textTheme = Theme.of(context).textTheme;
 
     return Padding(
@@ -572,12 +924,7 @@ class _VehicleListScreenState extends State<VehicleListScreen> {
           ),
           const SizedBox(height: AppSpacing.lg),
           OutlinedButton(
-            onPressed: () {
-              setState(() {
-                _searchQuery = '';
-                _selectedStatus = null;
-              });
-            },
+            onPressed: _resetFilters,
             child: const Text('Reset Filters'),
           ),
         ],

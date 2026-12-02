@@ -2,30 +2,37 @@ import 'package:flutter/material.dart';
 import '../models/vehicle.dart';
 import '../theme/app_theme.dart';
 
-/// A reusable pill-shaped status badge for displaying a [VehicleStatus].
+/// A reusable pill-shaped status badge for displaying a backend vehicle status string.
 class StatusBadge extends StatelessWidget {
   const StatusBadge({
     super.key,
     required this.status,
   });
 
-  final VehicleStatus status;
+  final String status;
 
   @override
   Widget build(BuildContext context) {
     final textTheme = Theme.of(context).textTheme;
-    final (Color bg, Color fg) = switch (status) {
-      VehicleStatus.active => (
+    final category = VehicleStatusCategory.fromStatus(status);
+    final label = status.trim().isEmpty ? category.defaultLabel : status.trim();
+
+    final (Color bg, Color fg) = switch (category) {
+      VehicleStatusCategory.active => (
         AppColors.statusActiveBg,
         AppColors.statusActiveFg,
       ),
-      VehicleStatus.maintenance => (
+      VehicleStatusCategory.maintenance => (
         AppColors.statusMaintenanceBg,
         AppColors.statusMaintenanceFg,
       ),
-      VehicleStatus.inactive => (
+      VehicleStatusCategory.inactive => (
         AppColors.statusInactiveBg,
         AppColors.statusInactiveFg,
+      ),
+      VehicleStatusCategory.other => (
+        AppColors.primarySoft,
+        AppColors.primary,
       ),
     };
 
@@ -41,10 +48,10 @@ class StatusBadge extends StatelessWidget {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(status.icon, size: 16, color: fg),
+          Icon(category.icon, size: 16, color: fg),
           const SizedBox(width: AppSpacing.xs),
           Text(
-            status.label,
+            label,
             style: textTheme.labelMedium?.copyWith(color: fg),
           ),
         ],

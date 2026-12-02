@@ -158,7 +158,7 @@ class _LoginScreenState extends State<LoginScreen> {
                             const SizedBox(width: AppSpacing.sm),
                             Expanded(
                               child: Text(
-                                'Demo mode: Any valid email & password (4+ chars) signs in using static mock data.',
+                                'Admin portal entry: Sign in with your work email to connect to the VMS REST API.',
                                 style: textTheme.bodySmall?.copyWith(
                                   color: AppColors.textSecondary,
                                 ),

@@ -13,6 +13,8 @@ class AppShell extends StatelessWidget {
     required this.pageTitle,
     required this.pageSubtitle,
     required this.currentUserEmail,
+    required this.apiEnvironmentLabel,
+    required this.apiBaseUrl,
     required this.onSelectDestination,
     required this.onLogout,
     required this.child,
@@ -22,6 +24,8 @@ class AppShell extends StatelessWidget {
   final String pageTitle;
   final String pageSubtitle;
   final String currentUserEmail;
+  final String apiEnvironmentLabel;
+  final String apiBaseUrl;
   final ValueChanged<AppDestination> onSelectDestination;
   final VoidCallback onLogout;
   final Widget child;
@@ -54,7 +58,8 @@ class AppShell extends StatelessWidget {
                       _TopHeaderBar(
                         title: pageTitle,
                         subtitle: pageSubtitle,
-                        currentUserEmail: currentUserEmail,
+                        apiEnvironmentLabel: apiEnvironmentLabel,
+                        apiBaseUrl: apiBaseUrl,
                       ),
                       const Divider(height: 1),
                       Expanded(child: child),
@@ -125,7 +130,7 @@ class _SidebarContent extends StatelessWidget {
     final colorScheme = theme.colorScheme;
     final textTheme = theme.textTheme;
 
-    return ColoredBox(
+    return Material(
       color: AppColors.surface,
       child: SafeArea(
         child: Column(
@@ -274,16 +279,21 @@ class _TopHeaderBar extends StatelessWidget {
   const _TopHeaderBar({
     required this.title,
     required this.subtitle,
-    required this.currentUserEmail,
+    required this.apiEnvironmentLabel,
+    required this.apiBaseUrl,
   });
 
   final String title;
   final String subtitle;
-  final String currentUserEmail;
+  final String apiEnvironmentLabel;
+  final String apiBaseUrl;
 
   @override
   Widget build(BuildContext context) {
     final textTheme = Theme.of(context).textTheme;
+    final endpointDescription = apiBaseUrl.isEmpty
+        ? 'Same-origin API (/api/v1)'
+        : '$apiBaseUrl/api/v1';
 
     return Container(
       color: AppColors.surface,
@@ -309,30 +319,35 @@ class _TopHeaderBar extends StatelessWidget {
               ],
             ),
           ),
-          Container(
-            padding: const EdgeInsets.symmetric(
-              horizontal: AppSpacing.md,
-              vertical: 6,
-            ),
-            decoration: BoxDecoration(
-              color: AppColors.surfaceMuted,
-              borderRadius: BorderRadius.circular(AppRadius.pill),
-              border: Border.all(color: AppColors.borderSubtle),
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const Icon(
-                  Icons.science_outlined,
-                  size: 16,
-                  color: AppColors.textSecondary,
-                ),
-                const SizedBox(width: 6),
-                Text(
-                  'Mock Data Mode',
-                  style: textTheme.labelMedium,
-                ),
-              ],
+          Tooltip(
+            message: 'Backend endpoint: $endpointDescription',
+            child: Container(
+              padding: const EdgeInsets.symmetric(
+                horizontal: AppSpacing.md,
+                vertical: 6,
+              ),
+              decoration: BoxDecoration(
+                color: AppColors.primarySoft,
+                borderRadius: BorderRadius.circular(AppRadius.pill),
+                border: Border.all(color: AppColors.statTotalBorder),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Icon(
+                    Icons.cloud_done_outlined,
+                    size: 16,
+                    color: AppColors.primary,
+                  ),
+                  const SizedBox(width: 6),
+                  Text(
+                    apiEnvironmentLabel,
+                    style: textTheme.labelMedium?.copyWith(
+                      color: AppColors.primary,
+                    ),
+                  ),
+                ],
+              ),
             ),
           ),
         ],

@@ -1,9 +1,13 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
+import '../api/api_exception.dart';
 import '../models/vehicle.dart';
+import '../models/vehicle_request.dart';
 import '../theme/app_theme.dart';
 
 /// Screen for registering a new vehicle or editing an existing vehicle record.
+///
+/// Mirrors the exact backend `CreateVehicleRequest` and `UpdateVehicleRequest`
+/// contract: `vehicleNumber`, `company`, `type`, `brand`, `model`, `status`.
 class VehicleFormScreen extends StatefulWidget {
   const VehicleFormScreen({
     super.key,
@@ -14,7 +18,7 @@ class VehicleFormScreen extends StatefulWidget {
 
   /// When non-null, the form operates in "Edit Vehicle" mode.
   final Vehicle? initialVehicle;
-  final ValueChanged<Vehicle> onSave;
+  final Future<void> Function(VehicleRequest request) onSave;
   final VoidCallback onCancel;
 
   @override
@@ -22,31 +26,41 @@ class VehicleFormScreen extends StatefulWidget {
 }
 
 class _VehicleFormScreenState extends State<VehicleFormScreen> {
+  static final RegExp _vehicleNumberPattern = RegExp(
+    r'^[A-Z0-9][A-Z0-9\s/-]{0,48}[A-Z0-9]$',
+  );
+
   final _formKey = GlobalKey<FormState>();
 
-  late final TextEditingController _plateController;
-  late final TextEditingController _makeController;
+  late final TextEditingController _vehicleNumberController;
+  late final TextEditingController _companyController;
+  late final TextEditingController _typeController;
+  late final TextEditingController _brandController;
   late final TextEditingController _modelController;
-  late final TextEditingController _yearController;
-  late final TextEditingController _driverController;
-  late final TextEditingController _mileageController;
-  late final TextEditingController _notesController;
 
-  late VehicleType _selectedType;
-  late VehicleStatus _selectedStatus;
+  late String _selectedStatus;
+  bool _isSubmitting = false;
+  String? _submitError;
+  Map<String, String> _serverFieldErrors = const {};
 
   bool get _isEditing => widget.initialVehicle != null;
+
+  List<String> get _statusOptions {
+    final options = List<String>.of(VehicleStatusCategory.standardValues);
+    if (_selectedStatus.isNotEmpty && !options.contains(_selectedStatus)) {
+      options.insert(0, _selectedStatus);
+    }
+    return options;
+  }
 
   @override
   void initState() {
     super.initState();
-    _plateController = TextEditingController();
-    _makeController = TextEditingController();
+    _vehicleNumberController = TextEditingController();
+    _companyController = TextEditingController();
+    _typeController = TextEditingController();
+    _brandController = TextEditingController();
     _modelController = TextEditingController();
-    _yearController = TextEditingController();
-    _driverController = TextEditingController();
-    _mileageController = TextEditingController();
-    _notesController = TextEditingController();
     _populateFields(widget.initialVehicle);
   }
 
@@ -55,55 +69,82 @@ class _VehicleFormScreenState extends State<VehicleFormScreen> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.initialVehicle?.id != widget.initialVehicle?.id) {
       _populateFields(widget.initialVehicle);
+      _submitError = null;
+      _serverFieldErrors = const {};
     }
   }
 
   void _populateFields(Vehicle? vehicle) {
-    _plateController.text = vehicle?.plateNumber ?? '';
-    _makeController.text = vehicle?.make ?? '';
+    _vehicleNumberController.text = vehicle?.vehicleNumber ?? '';
+    _companyController.text = vehicle?.company ?? '';
+    _typeController.text = vehicle?.type ?? '';
+    _brandController.text = vehicle?.brand ?? '';
     _modelController.text = vehicle?.model ?? '';
-    _yearController.text = '${vehicle?.year ?? DateTime.now().year}';
-    _driverController.text = vehicle?.assignedDriver ?? '';
-    _mileageController.text = '${vehicle?.mileageKm ?? 0}';
-    _notesController.text = vehicle?.notes ?? '';
-    _selectedType = vehicle?.type ?? VehicleType.sedan;
-    _selectedStatus = vehicle?.status ?? VehicleStatus.active;
+    final existingStatus = vehicle?.status.trim() ?? '';
+    _selectedStatus = existingStatus.isNotEmpty
+        ? existingStatus
+        : VehicleStatusCategory.standardValues.first;
   }
 
   @override
   void dispose() {
-    _plateController.dispose();
-    _makeController.dispose();
+    _vehicleNumberController.dispose();
+    _companyController.dispose();
+    _typeController.dispose();
+    _brandController.dispose();
     _modelController.dispose();
-    _yearController.dispose();
-    _driverController.dispose();
-    _mileageController.dispose();
-    _notesController.dispose();
     super.dispose();
   }
 
-  void _handleSubmit() {
+  void _clearFieldError(String fieldName) {
+    if (_serverFieldErrors.containsKey(fieldName)) {
+      setState(() {
+        final next = Map<String, String>.of(_serverFieldErrors);
+        next.remove(fieldName);
+        _serverFieldErrors = next;
+      });
+    }
+  }
+
+  Future<void> _handleSubmit() async {
+    if (_isSubmitting) return;
+
+    setState(() {
+      _submitError = null;
+      _serverFieldErrors = const {};
+    });
+
     if (!(_formKey.currentState?.validate() ?? false)) return;
 
-    final id = widget.initialVehicle?.id ??
-        'VEH-${DateTime.now().millisecondsSinceEpoch.toString().substring(9)}';
-
-    final driverText = _driverController.text.trim();
-
-    final savedVehicle = Vehicle(
-      id: id,
-      plateNumber: _plateController.text.trim().toUpperCase(),
-      make: _makeController.text.trim(),
+    final request = VehicleRequest(
+      vehicleNumber: _vehicleNumberController.text.trim().toUpperCase(),
+      company: _companyController.text.trim(),
+      type: _typeController.text.trim(),
+      brand: _brandController.text.trim(),
       model: _modelController.text.trim(),
-      year: int.parse(_yearController.text.trim()),
-      type: _selectedType,
-      status: _selectedStatus,
-      assignedDriver: driverText.isEmpty ? 'Unassigned' : driverText,
-      mileageKm: int.parse(_mileageController.text.trim()),
-      notes: _notesController.text.trim(),
+      status: _selectedStatus.trim(),
     );
 
-    widget.onSave(savedVehicle);
+    setState(() => _isSubmitting = true);
+
+    try {
+      await widget.onSave(request);
+    } on ApiException catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _submitError = error.message;
+        _serverFieldErrors = error.fieldErrorMap;
+      });
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _submitError = 'Failed to save vehicle: $error';
+      });
+    } finally {
+      if (mounted) {
+        setState(() => _isSubmitting = false);
+      }
+    }
   }
 
   @override
@@ -134,21 +175,21 @@ class _VehicleFormScreenState extends State<VehicleFormScreen> {
                           children: [
                             Text(
                               _isEditing
-                                  ? 'Edit Vehicle (${widget.initialVehicle!.plateNumber})'
+                                  ? 'Edit Vehicle (${widget.initialVehicle!.vehicleNumber})'
                                   : 'Register New Vehicle',
                               style: textTheme.titleLarge,
                             ),
                             const SizedBox(height: AppSpacing.xs),
                             Text(
                               _isEditing
-                                  ? 'Update the vehicle specifications, operational status, or driver assignment.'
-                                  : 'Enter the vehicle details below to add it to the local fleet directory.',
+                                  ? 'Update the vehicle specifications and operational status in the VMS database.'
+                                  : 'Enter the vehicle details below to register a new record via the VMS API.',
                               style: textTheme.bodySmall,
                             ),
                           ],
                         ),
                         OutlinedButton.icon(
-                          onPressed: widget.onCancel,
+                          onPressed: _isSubmitting ? null : widget.onCancel,
                           icon: const Icon(Icons.arrow_back, size: 18),
                           label: const Text('Back to Fleet'),
                         ),
@@ -158,6 +199,10 @@ class _VehicleFormScreenState extends State<VehicleFormScreen> {
                       padding: EdgeInsets.symmetric(vertical: AppSpacing.xl),
                       child: Divider(height: 1),
                     ),
+                    if (_submitError != null) ...[
+                      _buildErrorBanner(context, _submitError!),
+                      const SizedBox(height: AppSpacing.xl),
+                    ],
                     LayoutBuilder(
                       builder: (context, constraints) {
                         final isTwoColumn = constraints.maxWidth >= 640;
@@ -173,20 +218,31 @@ class _VehicleFormScreenState extends State<VehicleFormScreen> {
                             SizedBox(
                               width: fieldWidth,
                               child: TextFormField(
-                                controller: _plateController,
+                                controller: _vehicleNumberController,
+                                enabled: !_isSubmitting,
                                 textCapitalization:
                                     TextCapitalization.characters,
-                                decoration: const InputDecoration(
-                                  labelText: 'License Plate Number *',
+                                onChanged: (_) =>
+                                    _clearFieldError('vehicleNumber'),
+                                decoration: InputDecoration(
+                                  labelText: 'Vehicle Number *',
                                   hintText: 'e.g. VMS-8042',
-                                  prefixIcon: Icon(
+                                  errorText:
+                                      _serverFieldErrors['vehicleNumber'],
+                                  prefixIcon: const Icon(
                                     Icons.badge_outlined,
                                     size: 20,
                                   ),
                                 ),
                                 validator: (value) {
-                                  if (value == null || value.trim().isEmpty) {
-                                    return 'License plate number is required';
+                                  final normalized =
+                                      (value ?? '').trim().toUpperCase();
+                                  if (normalized.isEmpty) {
+                                    return 'Vehicle number is required';
+                                  }
+                                  if (!_vehicleNumberPattern
+                                      .hasMatch(normalized)) {
+                                    return 'Must be 2–50 chars (letters, digits, spaces, - or /)';
                                   }
                                   return null;
                                 },
@@ -194,43 +250,120 @@ class _VehicleFormScreenState extends State<VehicleFormScreen> {
                             ),
                             SizedBox(
                               width: fieldWidth,
-                              child: DropdownButtonFormField<VehicleType>(
-                                initialValue: _selectedType,
-                                decoration: const InputDecoration(
-                                  labelText: 'Vehicle Category *',
-                                  prefixIcon: Icon(
-                                    Icons.category_outlined,
+                              child: TextFormField(
+                                controller: _companyController,
+                                enabled: !_isSubmitting,
+                                onChanged: (_) => _clearFieldError('company'),
+                                decoration: InputDecoration(
+                                  labelText: 'Company *',
+                                  hintText: 'e.g. Acme Logistics',
+                                  errorText: _serverFieldErrors['company'],
+                                  prefixIcon: const Icon(
+                                    Icons.business_outlined,
                                     size: 20,
                                   ),
                                 ),
-                                items: VehicleType.values.map((type) {
-                                  return DropdownMenuItem(
-                                    value: type,
-                                    child: Text(type.label),
-                                  );
-                                }).toList(),
-                                onChanged: (value) {
-                                  if (value != null) {
-                                    setState(() => _selectedType = value);
+                                validator: (value) {
+                                  final trimmed = (value ?? '').trim();
+                                  if (trimmed.isEmpty) {
+                                    return 'Company is required';
                                   }
+                                  if (trimmed.length > 100) {
+                                    return 'Company cannot exceed 100 characters';
+                                  }
+                                  return null;
                                 },
                               ),
                             ),
                             SizedBox(
                               width: fieldWidth,
                               child: TextFormField(
-                                controller: _makeController,
-                                decoration: const InputDecoration(
-                                  labelText: 'Manufacturer / Make *',
+                                controller: _typeController,
+                                enabled: !_isSubmitting,
+                                onChanged: (_) => _clearFieldError('type'),
+                                decoration: InputDecoration(
+                                  labelText: 'Vehicle Type *',
+                                  hintText: 'e.g. Truck, Sedan, Cargo Van, SUV',
+                                  errorText: _serverFieldErrors['type'],
+                                  prefixIcon: const Icon(
+                                    Icons.category_outlined,
+                                    size: 20,
+                                  ),
+                                ),
+                                validator: (value) {
+                                  final trimmed = (value ?? '').trim();
+                                  if (trimmed.isEmpty) {
+                                    return 'Type is required';
+                                  }
+                                  if (trimmed.length > 50) {
+                                    return 'Type cannot exceed 50 characters';
+                                  }
+                                  return null;
+                                },
+                              ),
+                            ),
+                            SizedBox(
+                              width: fieldWidth,
+                              child: DropdownButtonFormField<String>(
+                                initialValue: _selectedStatus,
+                                decoration: InputDecoration(
+                                  labelText: 'Operational Status *',
+                                  errorText: _serverFieldErrors['status'],
+                                  prefixIcon: const Icon(
+                                    Icons.flag_outlined,
+                                    size: 20,
+                                  ),
+                                ),
+                                items: _statusOptions.map((status) {
+                                  return DropdownMenuItem<String>(
+                                    value: status,
+                                    child: Text(status),
+                                  );
+                                }).toList(),
+                                onChanged: _isSubmitting
+                                    ? null
+                                    : (value) {
+                                        if (value != null) {
+                                          _clearFieldError('status');
+                                          setState(
+                                            () => _selectedStatus = value,
+                                          );
+                                        }
+                                      },
+                                validator: (value) {
+                                  final trimmed = (value ?? '').trim();
+                                  if (trimmed.isEmpty) {
+                                    return 'Status is required';
+                                  }
+                                  if (trimmed.length > 30) {
+                                    return 'Status cannot exceed 30 characters';
+                                  }
+                                  return null;
+                                },
+                              ),
+                            ),
+                            SizedBox(
+                              width: fieldWidth,
+                              child: TextFormField(
+                                controller: _brandController,
+                                enabled: !_isSubmitting,
+                                onChanged: (_) => _clearFieldError('brand'),
+                                decoration: InputDecoration(
+                                  labelText: 'Brand *',
                                   hintText: 'e.g. Toyota, Ford, Hyundai',
-                                  prefixIcon: Icon(
+                                  errorText: _serverFieldErrors['brand'],
+                                  prefixIcon: const Icon(
                                     Icons.precision_manufacturing_outlined,
                                     size: 20,
                                   ),
                                 ),
                                 validator: (value) {
-                                  if (value == null || value.trim().isEmpty) {
-                                    return 'Vehicle make is required';
+                                  final trimmed = (value ?? '').trim();
+                                  if (trimmed.isEmpty) {
+                                    return 'Brand is required';
+                                  }
+                                  if (trimmed.length > 50) {
+                                    return 'Brand cannot exceed 50 characters';
                                   }
                                   return null;
                                 },
@@ -240,123 +373,28 @@ class _VehicleFormScreenState extends State<VehicleFormScreen> {
                               width: fieldWidth,
                               child: TextFormField(
                                 controller: _modelController,
-                                decoration: const InputDecoration(
-                                  labelText: 'Vehicle Model *',
+                                enabled: !_isSubmitting,
+                                onChanged: (_) => _clearFieldError('model'),
+                                onFieldSubmitted: (_) => _handleSubmit(),
+                                decoration: InputDecoration(
+                                  labelText: 'Model *',
                                   hintText: 'e.g. Hilux 4x4, Transit',
-                                  prefixIcon: Icon(
+                                  errorText: _serverFieldErrors['model'],
+                                  prefixIcon: const Icon(
                                     Icons.directions_car_outlined,
                                     size: 20,
                                   ),
                                 ),
                                 validator: (value) {
-                                  if (value == null || value.trim().isEmpty) {
-                                    return 'Vehicle model is required';
+                                  final trimmed = (value ?? '').trim();
+                                  if (trimmed.isEmpty) {
+                                    return 'Model is required';
+                                  }
+                                  if (trimmed.length > 50) {
+                                    return 'Model cannot exceed 50 characters';
                                   }
                                   return null;
                                 },
-                              ),
-                            ),
-                            SizedBox(
-                              width: fieldWidth,
-                              child: TextFormField(
-                                controller: _yearController,
-                                keyboardType: TextInputType.number,
-                                inputFormatters: [
-                                  FilteringTextInputFormatter.digitsOnly,
-                                ],
-                                decoration: const InputDecoration(
-                                  labelText: 'Model Year *',
-                                  hintText: 'e.g. 2025',
-                                  prefixIcon: Icon(
-                                    Icons.calendar_today_outlined,
-                                    size: 20,
-                                  ),
-                                ),
-                                validator: (value) {
-                                  final year = int.tryParse(value ?? '');
-                                  if (year == null ||
-                                      year < 1990 ||
-                                      year > 2030) {
-                                    return 'Enter a valid year between 1990 and 2030';
-                                  }
-                                  return null;
-                                },
-                              ),
-                            ),
-                            SizedBox(
-                              width: fieldWidth,
-                              child: DropdownButtonFormField<VehicleStatus>(
-                                initialValue: _selectedStatus,
-                                decoration: const InputDecoration(
-                                  labelText: 'Operational Status *',
-                                  prefixIcon: Icon(
-                                    Icons.flag_outlined,
-                                    size: 20,
-                                  ),
-                                ),
-                                items: VehicleStatus.values.map((status) {
-                                  return DropdownMenuItem(
-                                    value: status,
-                                    child: Text(status.label),
-                                  );
-                                }).toList(),
-                                onChanged: (value) {
-                                  if (value != null) {
-                                    setState(() => _selectedStatus = value);
-                                  }
-                                },
-                              ),
-                            ),
-                            SizedBox(
-                              width: fieldWidth,
-                              child: TextFormField(
-                                controller: _driverController,
-                                decoration: const InputDecoration(
-                                  labelText: 'Assigned Driver',
-                                  hintText: 'Leave blank if unassigned',
-                                  prefixIcon: Icon(
-                                    Icons.person_outline,
-                                    size: 20,
-                                  ),
-                                ),
-                              ),
-                            ),
-                            SizedBox(
-                              width: fieldWidth,
-                              child: TextFormField(
-                                controller: _mileageController,
-                                keyboardType: TextInputType.number,
-                                inputFormatters: [
-                                  FilteringTextInputFormatter.digitsOnly,
-                                ],
-                                decoration: const InputDecoration(
-                                  labelText: 'Odometer Mileage (km) *',
-                                  hintText: 'e.g. 15000',
-                                  prefixIcon: Icon(
-                                    Icons.speed_outlined,
-                                    size: 20,
-                                  ),
-                                ),
-                                validator: (value) {
-                                  final km = int.tryParse(value ?? '');
-                                  if (km == null || km < 0) {
-                                    return 'Enter a valid non-negative mileage';
-                                  }
-                                  return null;
-                                },
-                              ),
-                            ),
-                            SizedBox(
-                              width: constraints.maxWidth,
-                              child: TextFormField(
-                                controller: _notesController,
-                                maxLines: 3,
-                                decoration: const InputDecoration(
-                                  labelText: 'Fleet & Maintenance Notes',
-                                  hintText:
-                                      'Optional notes regarding assignment, equipment, or upcoming service...',
-                                  alignLabelWithHint: true,
-                                ),
                               ),
                             ),
                           ],
@@ -368,15 +406,28 @@ class _VehicleFormScreenState extends State<VehicleFormScreen> {
                       mainAxisAlignment: MainAxisAlignment.end,
                       children: [
                         OutlinedButton(
-                          onPressed: widget.onCancel,
+                          onPressed: _isSubmitting ? null : widget.onCancel,
                           child: const Text('Cancel'),
                         ),
                         const SizedBox(width: AppSpacing.md),
                         FilledButton.icon(
-                          onPressed: _handleSubmit,
-                          icon: const Icon(Icons.check, size: 18),
+                          onPressed: _isSubmitting ? null : _handleSubmit,
+                          icon: _isSubmitting
+                              ? const SizedBox(
+                                  width: 16,
+                                  height: 16,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                    color: Colors.white,
+                                  ),
+                                )
+                              : const Icon(Icons.check, size: 18),
                           label: Text(
-                            _isEditing ? 'Save Changes' : 'Register Vehicle',
+                            _isSubmitting
+                                ? (_isEditing ? 'Saving...' : 'Registering...')
+                                : (_isEditing
+                                    ? 'Save Changes'
+                                    : 'Register Vehicle'),
                           ),
                         ),
                       ],
@@ -387,6 +438,39 @@ class _VehicleFormScreenState extends State<VehicleFormScreen> {
             ),
           ),
         ),
+      ),
+    );
+  }
+
+  Widget _buildErrorBanner(BuildContext context, String message) {
+    final textTheme = Theme.of(context).textTheme;
+
+    return Container(
+      padding: const EdgeInsets.all(AppSpacing.md),
+      decoration: BoxDecoration(
+        color: AppColors.dangerSoft,
+        borderRadius: BorderRadius.circular(AppRadius.md),
+        border: Border.all(color: AppColors.dangerBorder),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Icon(
+            Icons.error_outline,
+            color: AppColors.danger,
+            size: 20,
+          ),
+          const SizedBox(width: AppSpacing.sm),
+          Expanded(
+            child: Text(
+              message,
+              style: textTheme.bodyMedium?.copyWith(
+                color: AppColors.danger,
+                fontWeight: FontWeight.w500,
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }

@@ -135,10 +135,10 @@ class _VehicleFormScreenState extends State<VehicleFormScreen> {
         _submitError = error.message;
         _serverFieldErrors = error.fieldErrorMap;
       });
-    } catch (error) {
+    } catch (_) {
       if (!mounted) return;
       setState(() {
-        _submitError = 'Failed to save vehicle: $error';
+        _submitError = 'Unable to save vehicle right now. Please try again.';
       });
     } finally {
       if (mounted) {
@@ -305,6 +305,7 @@ class _VehicleFormScreenState extends State<VehicleFormScreen> {
                             SizedBox(
                               width: fieldWidth,
                               child: DropdownButtonFormField<String>(
+                                key: ValueKey(_selectedStatus),
                                 initialValue: _selectedStatus,
                                 decoration: InputDecoration(
                                   labelText: 'Operational Status *',

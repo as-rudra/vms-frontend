@@ -86,17 +86,17 @@ class ApiClient {
             'The server took too long to respond. Please check that the backend is running and try again.',
         isNetworkError: true,
       );
-    } on http.ClientException catch (error) {
+    } on http.ClientException {
       throw ApiException(
         message:
-            'Unable to reach the VMS backend (${config.baseUrl.isEmpty ? 'current origin' : config.baseUrl}). '
-            'Verify the server is running and CORS is configured. (${error.message})',
+            'Unable to connect to the VMS server (${config.baseUrl.isEmpty ? 'current origin' : config.baseUrl}). '
+            'Please check that the backend is running and try again.',
         isNetworkError: true,
       );
     } catch (error) {
       if (error is ApiException) rethrow;
-      throw ApiException(
-        message: 'Unexpected network error: $error',
+      throw const ApiException(
+        message: 'A network error occurred while communicating with the server. Please try again.',
         isNetworkError: true,
       );
     }

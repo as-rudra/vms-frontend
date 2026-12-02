@@ -147,12 +147,13 @@ class _VmsRootNavigatorState extends State<VmsRootNavigator> {
         _isRefreshing = false;
         _errorMessage = error.message;
       });
-    } catch (error) {
+    } catch (_) {
       if (!mounted || requestId != _loadGeneration) return;
       setState(() {
         _isLoading = false;
         _isRefreshing = false;
-        _errorMessage = 'Failed to load vehicles: $error';
+        _errorMessage =
+            'Unable to load vehicles right now. Please try again.';
       });
     }
   }
@@ -249,6 +250,10 @@ class _VmsRootNavigatorState extends State<VmsRootNavigator> {
 
       setState(() {
         _deletingVehicleIds.remove(vehicle.id);
+        _vehicles = _vehicles.where((item) => item.id != vehicle.id).toList();
+        if (_totalElements > 0) {
+          _totalElements -= 1;
+        }
       });
 
       _showSnackBar('Deleted ${vehicle.vehicleNumber} from fleet');
@@ -260,12 +265,18 @@ class _VmsRootNavigatorState extends State<VmsRootNavigator> {
         _deletingVehicleIds.remove(vehicle.id);
       });
       _showSnackBar(error.message, isError: true);
-    } catch (error) {
+      if (error.isNotFound) {
+        await _loadVehicles(isRefresh: true);
+      }
+    } catch (_) {
       if (!mounted) return;
       setState(() {
         _deletingVehicleIds.remove(vehicle.id);
       });
-      _showSnackBar('Failed to delete vehicle: $error', isError: true);
+      _showSnackBar(
+        'Unable to delete ${vehicle.vehicleNumber} right now. Please try again.',
+        isError: true,
+      );
     }
   }
 
@@ -323,6 +334,7 @@ class _VmsRootNavigatorState extends State<VmsRootNavigator> {
           onDeleteVehicle: _handleDeleteVehicle,
         ),
         AppDestination.vehicleForm => VehicleFormScreen(
+          key: ValueKey(_editingVehicle?.id),
           initialVehicle: _editingVehicle,
           onSave: _handleSaveVehicle,
           onCancel: () => _selectDestination(AppDestination.vehicleList),

@@ -203,9 +203,123 @@ void main() {
               .having((e) => e.statusCode, 'statusCode', 400)
               .having((e) => e.isValidationError, 'isValidationError', isTrue)
               .having(
+                (e) => e.message,
+                'message',
+                'Please review and correct the highlighted fields below.',
+              )
+              .having(
                 (e) => e.fieldErrorMap['vehicleNumber'],
                 'fieldErrorMap[vehicleNumber]',
                 'Vehicle number is required',
+              ),
+        ),
+      );
+    });
+
+    test('maps 409 duplicate vehicleNumber into friendly message and field error', () async {
+      final mockHttp = MockClient((request) async {
+        return http.Response(
+          jsonEncode({
+            'timestamp': '2026-12-02T12:00:00Z',
+            'status': 409,
+            'error': 'Conflict',
+            'message': "Vehicle with vehicleNumber 'VMS-4021' already exists",
+            'path': '/api/v1/vehicles',
+          }),
+          409,
+          headers: {'content-type': 'application/json'},
+        );
+      });
+
+      final service = VehicleApiService(
+        ApiClient(config: testConfig, httpClient: mockHttp),
+      );
+
+      expect(
+        () => service.createVehicle(
+          const VehicleRequest(
+            vehicleNumber: 'VMS-4021',
+            company: 'Acme',
+            type: 'Sedan',
+            brand: 'Toyota',
+            model: 'Camry',
+            status: 'Active',
+          ),
+        ),
+        throwsA(
+          isA<ApiException>()
+              .having((e) => e.isConflict, 'isConflict', isTrue)
+              .having(
+                (e) => e.message,
+                'message',
+                "Vehicle number 'VMS-4021' is already registered. Please enter a different vehicle number.",
+              )
+              .having(
+                (e) => e.fieldErrorMap['vehicleNumber'],
+                'fieldErrorMap[vehicleNumber]',
+                'This vehicle number is already registered',
+              ),
+        ),
+      );
+    });
+
+    test('maps 404 and 500 backend errors into user-friendly messages', () async {
+      final notFoundClient = MockClient((request) async {
+        return http.Response(
+          jsonEncode({
+            'status': 404,
+            'error': 'Not Found',
+            'message': 'Vehicle not found with id: 99',
+            'path': '/api/v1/vehicles/99',
+          }),
+          404,
+          headers: {'content-type': 'application/json'},
+        );
+      });
+
+      final notFoundService = VehicleApiService(
+        ApiClient(config: testConfig, httpClient: notFoundClient),
+      );
+
+      expect(
+        () => notFoundService.getVehicleById(99),
+        throwsA(
+          isA<ApiException>()
+              .having((e) => e.isNotFound, 'isNotFound', isTrue)
+              .having(
+                (e) => e.message,
+                'message',
+                'This vehicle record could not be found. It may have been deleted.',
+              ),
+        ),
+      );
+
+      final serverErrorClient = MockClient((request) async {
+        return http.Response(
+          jsonEncode({
+            'status': 500,
+            'error': 'Internal Server Error',
+            'message': 'An unexpected error occurred',
+            'path': '/api/v1/vehicles',
+          }),
+          500,
+          headers: {'content-type': 'application/json'},
+        );
+      });
+
+      final serverErrorService = VehicleApiService(
+        ApiClient(config: testConfig, httpClient: serverErrorClient),
+      );
+
+      expect(
+        () => serverErrorService.listVehicles(),
+        throwsA(
+          isA<ApiException>()
+              .having((e) => e.statusCode, 'statusCode', 500)
+              .having(
+                (e) => e.message,
+                'message',
+                'A server error occurred while processing your request. Please try again later.',
               ),
         ),
       );

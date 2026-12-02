@@ -196,16 +196,17 @@ class _VehicleListScreenState extends State<VehicleListScreen> {
   }
 
   Widget _buildSummaryRow() {
-    final totalDisplay = widget.isLoading && widget.vehicles.isEmpty
-        ? '—'
-        : '${widget.totalElements}';
-    final activeDisplay = widget.isLoading && widget.vehicles.isEmpty
+    final showPlaceholders =
+        widget.vehicles.isEmpty &&
+        (widget.isLoading || widget.errorMessage != null);
+    final totalDisplay = showPlaceholders ? '—' : '${widget.totalElements}';
+    final activeDisplay = showPlaceholders
         ? '—'
         : '${_countByCategory(VehicleStatusCategory.active)}';
-    final maintenanceDisplay = widget.isLoading && widget.vehicles.isEmpty
+    final maintenanceDisplay = showPlaceholders
         ? '—'
         : '${_countByCategory(VehicleStatusCategory.maintenance)}';
-    final inactiveDisplay = widget.isLoading && widget.vehicles.isEmpty
+    final inactiveDisplay = showPlaceholders
         ? '—'
         : '${_countByCategory(VehicleStatusCategory.inactive)}';
 
@@ -385,7 +386,9 @@ class _VehicleListScreenState extends State<VehicleListScreen> {
           ),
           const SizedBox(width: AppSpacing.md),
           OutlinedButton.icon(
-            onPressed: widget.isRefreshing ? null : () => widget.onRefresh(),
+            onPressed: (widget.isLoading || widget.isRefreshing)
+                ? null
+                : () => widget.onRefresh(),
             icon: const Icon(Icons.refresh, size: 16),
             label: const Text('Retry'),
           ),
@@ -451,40 +454,44 @@ class _VehicleListScreenState extends State<VehicleListScreen> {
       ),
     );
 
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        OutlinedButton.icon(
-          style: compactButtonStyle,
-          onPressed: isDeleting ? null : () => widget.onEditVehicle(vehicle),
-          icon: const Icon(
-            Icons.edit_outlined,
-            size: 16,
-            color: AppColors.textSecondary,
+    return FittedBox(
+      fit: BoxFit.scaleDown,
+      alignment: Alignment.centerRight,
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          OutlinedButton.icon(
+            style: compactButtonStyle,
+            onPressed: isDeleting ? null : () => widget.onEditVehicle(vehicle),
+            icon: const Icon(
+              Icons.edit_outlined,
+              size: 16,
+              color: AppColors.textSecondary,
+            ),
+            label: const Text('Edit'),
           ),
-          label: const Text('Edit'),
-        ),
-        const SizedBox(width: AppSpacing.sm),
-        OutlinedButton.icon(
-          style: deleteButtonStyle,
-          onPressed: isDeleting ? null : () => _confirmDelete(context, vehicle),
-          icon: isDeleting
-              ? const SizedBox(
-                  width: 14,
-                  height: 14,
-                  child: CircularProgressIndicator(
-                    strokeWidth: 2,
+          const SizedBox(width: AppSpacing.sm),
+          OutlinedButton.icon(
+            style: deleteButtonStyle,
+            onPressed: isDeleting ? null : () => _confirmDelete(context, vehicle),
+            icon: isDeleting
+                ? const SizedBox(
+                    width: 14,
+                    height: 14,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: AppColors.danger,
+                    ),
+                  )
+                : const Icon(
+                    Icons.delete_outline,
+                    size: 16,
                     color: AppColors.danger,
                   ),
-                )
-              : const Icon(
-                  Icons.delete_outline,
-                  size: 16,
-                  color: AppColors.danger,
-                ),
-          label: Text(isDeleting ? 'Deleting...' : 'Delete'),
-        ),
-      ],
+            label: Text(isDeleting ? 'Deleting...' : 'Delete'),
+          ),
+        ],
+      ),
     );
   }
 
@@ -497,18 +504,18 @@ class _VehicleListScreenState extends State<VehicleListScreen> {
 
     const horizontalMargin = AppSpacing.xl;
     const columnSpacing = AppSpacing.lg;
-    const minTableWidth = 1096.0;
+    const minTableWidth = 1132.0;
 
     final tableWidth = math.max(availableWidth, minTableWidth);
     final extraWidth = math.max(0.0, tableWidth - minTableWidth);
 
     final numberWidth = 104.0 + (extraWidth * 0.14);
     final vehicleWidth = 144.0 + (extraWidth * 0.22);
-    final companyWidth = 128.0 + (extraWidth * 0.20);
+    final companyWidth = 128.0 + (extraWidth * 0.18);
     final typeWidth = 96.0 + (extraWidth * 0.12);
     final statusWidth = 128.0 + (extraWidth * 0.14);
     final updatedWidth = 112.0 + (extraWidth * 0.10);
-    final actionsWidth = 240.0 + (extraWidth * 0.08);
+    final actionsWidth = 276.0 + (extraWidth * 0.10);
 
     return SingleChildScrollView(
       scrollDirection: Axis.horizontal,
@@ -850,7 +857,9 @@ class _VehicleListScreenState extends State<VehicleListScreen> {
           ),
           const SizedBox(height: AppSpacing.xl),
           FilledButton.icon(
-            onPressed: () => widget.onRefresh(),
+            onPressed: (widget.isLoading || widget.isRefreshing)
+                ? null
+                : () => widget.onRefresh(),
             icon: const Icon(Icons.refresh, size: 18),
             label: const Text('Retry Connection'),
           ),
